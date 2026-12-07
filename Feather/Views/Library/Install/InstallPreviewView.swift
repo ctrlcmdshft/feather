@@ -169,6 +169,18 @@ struct InstallPreviewView: View {
 							}
 						}
 					} else if await _installationMethod == 1 {
+						let lease = try await LoopbackTunnelManager.shared.prepare(hold: true)
+						defer { await LoopbackTunnelManager.shared.finish(lease) }
+
+						// Older iOS keeps a lockdown heartbeat. The provider is created only
+						// after the loopback route exists, so restart it once the tunnel is up.
+						if lease.usesOurTunnel, !HeartbeatManager.shared.isRsd {
+							await MainActor.run {
+								HeartbeatManager.shared.start(true)
+							}
+							try? await Task.sleep(nanoseconds: 800_000_000)
+						}
+
 						let handler = await InstallationProxy(viewModel: viewModel)
 						try await handler.install(at: packageUrl, suspend: app.identifier == Bundle.main.bundleIdentifier!)
 					}
@@ -192,9 +204,10 @@ struct InstallPreviewView: View {
 				await progressTask?.cancel()
 				
 				await MainActor.run {
+					let message = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
 					UIAlertController.showAlertWithOk(
 						title: .localized("Install"),
-						message: String(describing: error),
+						message: message,
 						action: {
 							HeartbeatManager.shared.start(true)
 							dismiss()

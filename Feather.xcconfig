@@ -6,7 +6,11 @@
 //
 
 FEATHER_PROJECT_VERSION=2.10.0
-FEATHER_PRODUCT_BUNDLE_IDENTIFIER=thewonderofyou.Feather
+FEATHER_DISPLAY_NAME=Feather+
+// App and tunnel ids. The tunnel id must be the app id plus .Tunnel.
+// Debug and Release both use these values.
+FEATHER_PRODUCT_BUNDLE_IDENTIFIER=com.ctrlcmdshft.Feather
+FEATHER_TUNNEL_BUNDLE_IDENTIFIER=$(FEATHER_PRODUCT_BUNDLE_IDENTIFIER).Tunnel
 FEATHER_DISAMBIGUATOR=${DEVELOPMENT_TEAM}
 
 AD_HOC_CODE_SIGNING_ALLOWED = YES

@@ -13,12 +13,19 @@ import IDeviceSwift
 struct TunnelView: View {
 	@State private var _isImportingPairingPresenting = false
 	
+	@AppStorage(LoopbackTunnelManager.automaticKey) private var manageVPNAutomatically = true
 	@State var doesHavePairingFile = false
 	@State private var isLocalDevVpnAvailable = false
 	
 	// MARK: Body
 	var body: some View {
 		Group {
+			Section {
+				Toggle(.localized("Manage VPN automatically"), isOn: $manageVPNAutomatically)
+			} footer: {
+				Text(.localized("When this is on, Feather+ starts its loopback VPN before an idevice install and stops it afterward, so another VPN such as Tailscale can reconnect. The first time, iOS asks you to add a VPN configuration named Feather+. If LocalDevVPN or another loopback VPN is already connected, Feather+ leaves it alone. Restart Heartbeat on older iOS leaves the Feather+ VPN connected until the next install finishes."))
+			}
+
 			Section {
 				if #available(iOS 17.4, *) {
 				} else {
@@ -40,16 +47,26 @@ struct TunnelView: View {
 				if #available(iOS 17.4, *) {
 				} else {
 					Button(.localized("Restart Heartbeat"), systemImage: "arrow.counterclockwise") {
-						HeartbeatManager.shared.start(true)
-						
-						DispatchQueue.global(qos: .userInitiated).async {
-							if !HeartbeatManager.shared.checkSocketConnection().isConnected {
-								DispatchQueue.main.async {
-									UIAlertController.showAlertWithOk(
-										title: "Socket",
-										message: "Unable to connect to TCP. Make sure you have loopback VPN enabled and you are on WiFi or Airplane mode."
-									)
-								}
+						Task { @MainActor in
+							do {
+								_ = try await LoopbackTunnelManager.shared.prepare(hold: false)
+							} catch {
+								UIAlertController.showAlertWithOk(
+									title: .localized("VPN"),
+									message: error.localizedDescription
+								)
+								return
+							}
+
+							HeartbeatManager.shared.start(true)
+							let connected = await Task.detached(priority: .userInitiated) {
+								HeartbeatManager.shared.checkSocketConnection().isConnected
+							}.value
+							if !connected {
+								UIAlertController.showAlertWithOk(
+									title: "Socket",
+									message: "Unable to connect to TCP. Make sure the Feather+ loopback VPN is connected and you are on Wi-Fi or Airplane Mode."
+								)
 							}
 						}
 					}

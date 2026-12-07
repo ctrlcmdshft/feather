@@ -65,6 +65,36 @@ To properly contribute and test potentially test localizations, you can head ove
 - [Nuke](https://github.com/kean/Nuke) - Image caching.
 - [Asspp](https://github.com/Lakr233/Asspp) - Some code for setting up the http server.
 - [plistworker](https://github.com/palera1n/plistworker) - Hosted on https://api.palera.in, This repository is the new repository for plistserver (now plistworker), the original repository is going to be abandoned due to the current owner not wanting to transfer because of the stars, even though I asked them to fork it in the first place, and it being primarily used for [Feather](https://github.com/claration/feather)'s userbase.
+- [StosVPN](https://github.com/SideStore/StosVPN) (SideStore Team) - The loopback packet tunnel Feather+ uses so idevice can reach `10.7.0.1` without a separate VPN app. The tunnel provider is adapted from that project; see `FeatherTunnel/STOSVPN-LICENSE.txt`.
+
+## Feather+ loopback VPN
+
+The home-screen name of this fork is **Feather+**. Bundle IDs stay `com.ctrlcmdshft.Feather` and `com.ctrlcmdshft.Feather.Tunnel` (change them in `Feather.xcconfig`).
+
+When Installation is set to idevice and **Manage VPN automatically** is on (the default), Feather+ starts its own loopback tunnel before an install and stops it afterward. Together with **Install After Signing**, sign then install does not ask you to toggle a VPN. The first run shows iOS’s one-time “Add VPN Configuration” prompt; the configuration is named Feather+.
+
+The tunnel only routes `10.7.0.0/24` (clients dial `10.7.0.1`, the same address the idevice code already uses) and excludes the default route. It is stopped after the install so another VPN, such as Tailscale, can reconnect. If LocalDevVPN, StosVPN, or another loopback is already connected and `10.7.0.1` answers, Feather+ does not replace it.
+
+### Build
+
+No App Group is required. The app passes tunnel addresses in `startVPNTunnel(options:)`.
+
+1. `git submodule update --init --recursive`
+2. In the Apple Developer portal, create (or let Xcode create) two App IDs and enable **Network Extensions → Packet Tunnel Provider** on both:
+   - `com.ctrlcmdshft.Feather`
+   - `com.ctrlcmdshft.Feather.Tunnel`
+3. IDs and the display name live in `Feather.xcconfig`:
+   - `FEATHER_PRODUCT_BUNDLE_IDENTIFIER`
+   - `FEATHER_TUNNEL_BUNDLE_IDENTIFIER` (must be the app id plus `.Tunnel`)
+   - `FEATHER_DISPLAY_NAME` (home screen and the VPN configuration name)
+4. Debug and Release use the same bundle IDs, so the App IDs you create match a Run from Xcode and the Release command below.
+5. Build with automatic signing (Apple Development):
+
+```
+xcodebuild -workspace Feather.xcworkspace -scheme Feather -configuration Release -destination 'generic/platform=iOS' -allowProvisioningUpdates DEVELOPMENT_TEAM=<team>
+```
+
+Xcode signs the app and the embedded `FeatherTunnel.appex` with that team. The first idevice install on a device asks to add the Feather+ VPN configuration.
 
 ## License 
 
