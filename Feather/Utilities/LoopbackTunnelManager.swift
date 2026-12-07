@@ -85,7 +85,7 @@ final class LoopbackTunnelManager {
 		return UserDefaults.standard.bool(forKey: automaticKey)
 	}
 
-	static var configurationName: String {
+	nonisolated static var configurationName: String {
 		if let display = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String {
 			let trimmed = display.trimmingCharacters(in: .whitespacesAndNewlines)
 			if !trimmed.isEmpty, !trimmed.contains("$(") {
@@ -95,7 +95,7 @@ final class LoopbackTunnelManager {
 		return "Feather+"
 	}
 
-	static var tunnelBundleIdentifier: String {
+	nonisolated static var tunnelBundleIdentifier: String {
 		if let configured = Bundle.main.object(forInfoDictionaryKey: "FeatherTunnelBundleIdentifier") as? String {
 			let trimmed = configured.trimmingCharacters(in: .whitespacesAndNewlines)
 			if trimmed.contains("."), !trimmed.contains("$(") {
