@@ -13,7 +13,7 @@ import NetworkExtension
 import IDeviceSwift
 import OSLog
 
-struct LoopbackTunnelLease {
+struct LoopbackTunnelLease: Sendable {
 	/// When true, `finish` stops the Feather+ tunnel after the caller is done.
 	let stopWhenDone: Bool
 	/// The Feather+ tunnel is the path idevice should use, so a heartbeat can be restarted.
@@ -22,7 +22,20 @@ struct LoopbackTunnelLease {
 	static let unmanaged = LoopbackTunnelLease(stopWhenDone: false, usesOurTunnel: false)
 }
 
-enum LoopbackTunnelError: LocalizedError, CustomStringConvertible {
+enum IdeviceTiming {
+	private static let log = Logger(subsystem: "Feather", category: "Idevice")
+
+	static func event(_ name: String) {
+		log.info("idevice \(name, privacy: .public)")
+	}
+
+	static func phase(_ name: String, since start: Date) {
+		let ms = Int((Date().timeIntervalSince(start) * 1000).rounded())
+		log.info("idevice \(name, privacy: .public) \(ms)ms")
+	}
+}
+
+enum LoopbackTunnelError: LocalizedError, CustomStringConvertible, Sendable {
 	case needsApproval
 	case timedOut
 	case disconnectedWhileStarting
@@ -107,11 +120,78 @@ final class LoopbackTunnelManager {
 	}
 
 	private var holds = 0
+	private var warmTask: Task<LoopbackTunnelLease, Error>?
+	private var cachedManager: NETunnelProviderManager?
 
 	private init() {}
 
+	/// Start the tunnel without waiting. Call when signing begins so it overlaps signing and packaging.
+	func prewarm() {
+		guard Self.managesAutomatically else { return }
+		#if targetEnvironment(macCatalyst)
+		return
+		#else
+		guard warmTask == nil else { return }
+		IdeviceTiming.event("tunnel prewarm")
+		warmTask = Task { try await self.bringUp(hold: false) }
+		#endif
+	}
+
+	/// Drop a prewarm that will not be used (signing failed or install was not requested).
+	func cancelPrewarm() {
+		let pending = warmTask
+		warmTask = nil
+		Task { @MainActor in
+			if let pending {
+				_ = try? await pending.value
+			}
+			guard self.holds == 0 else { return }
+			let started = Date()
+			await self.stopOurTunnel()
+			IdeviceTiming.phase("tunnel down", since: started)
+		}
+	}
+
 	/// Bring up a loopback path. `hold` is for installs: the matching `finish` stops our tunnel.
 	func prepare(hold: Bool) async throws -> LoopbackTunnelLease {
+		if let pending = warmTask {
+			warmTask = nil
+			let lease = try await pending.value
+			if hold && lease.usesOurTunnel {
+				holds += 1
+				return LoopbackTunnelLease(stopWhenDone: true, usesOurTunnel: true)
+			}
+			return lease
+		}
+		return try await bringUp(hold: hold)
+	}
+
+	/// Schedules the tunnel to stop and returns immediately so the success UI is not blocked.
+	func finish(_ lease: LoopbackTunnelLease) {
+		guard lease.stopWhenDone else { return }
+		holds = max(0, holds - 1)
+		guard holds == 0 else { return }
+		Task { @MainActor in
+			let started = Date()
+			await self.stopOurTunnel()
+			IdeviceTiming.phase("tunnel down", since: started)
+		}
+	}
+
+	/// On iOS before 17.4 the lockdown provider is created on a background thread.
+	/// Poll that flag instead of sleeping a fixed 800ms.
+	func restartLegacyHeartbeatIfNeeded() async {
+		guard !HeartbeatManager.shared.isRsd else { return }
+		let started = Date()
+		HeartbeatManager.shared.start(true)
+		let deadline = Date().addingTimeInterval(0.5)
+		while HeartbeatManager.shared.isRestartInProgress, Date() < deadline {
+			try? await Task.sleep(nanoseconds: 20_000_000)
+		}
+		IdeviceTiming.phase("heartbeat", since: started)
+	}
+
+	private func bringUp(hold: Bool) async throws -> LoopbackTunnelLease {
 		guard Self.managesAutomatically else {
 			return .unmanaged
 		}
@@ -119,14 +199,17 @@ final class LoopbackTunnelManager {
 		#if targetEnvironment(macCatalyst)
 		throw LoopbackTunnelError.unavailableOnMac
 		#else
+		let started = Date()
 		if await ourTunnelIsActive() {
 			if await becomeReachable(timeout: 8) {
+				IdeviceTiming.phase("tunnel ready", since: started)
 				return take(hold: hold, usesOurTunnel: true)
 			}
 			Logger.misc.error("Feather+ VPN is up but \(Self.fakeAddress) is unreachable. Restarting it.")
 			await stopOurTunnel()
 		} else if await deviceIsReachable() {
 			Logger.misc.info("A loopback VPN is already connected. Leaving it in place.")
+			IdeviceTiming.phase("foreign loopback", since: started)
 			return LoopbackTunnelLease(stopWhenDone: false, usesOurTunnel: false)
 		}
 
@@ -137,22 +220,17 @@ final class LoopbackTunnelManager {
 			await stopOurTunnel()
 			throw error
 		}
+		IdeviceTiming.phase("tunnel up", since: started)
+		let ready = Date()
 		guard await becomeReachable(timeout: 8) else {
 			await stopOurTunnel()
 			let heartbeat = HeartbeatManager.shared
 			let port = heartbeat.isRsd ? heartbeat.port_rsd : heartbeat.port
 			throw LoopbackTunnelError.unreachable("\(heartbeat.ipAddress):\(port)")
 		}
+		IdeviceTiming.phase("tunnel ready", since: ready)
 		return take(hold: hold, usesOurTunnel: true)
 		#endif
-	}
-
-	func finish(_ lease: LoopbackTunnelLease) async {
-		guard lease.stopWhenDone else { return }
-		holds = max(0, holds - 1)
-		if holds == 0 {
-			await stopOurTunnel()
-		}
 	}
 
 	private func take(hold: Bool, usesOurTunnel: Bool) -> LoopbackTunnelLease {
@@ -175,17 +253,22 @@ final class LoopbackTunnelManager {
 		if let existing = ours.first {
 			let manager = try await reload(existing)
 			if configurationMatches(manager) {
+				cachedManager = manager
 				return manager
 			}
 			applyConfiguration(manager)
 			try await save(manager)
-			return try await reload(manager)
+			let reloaded = try await reload(manager)
+			cachedManager = reloaded
+			return reloaded
 		}
 
 		let manager = NETunnelProviderManager()
 		applyConfiguration(manager)
 		try await save(manager)
-		return try await reload(manager)
+		let reloaded = try await reload(manager)
+		cachedManager = reloaded
+		return reloaded
 	}
 
 	/// Skip saveToPreferences when the profile is already the Feather+ tunnel.
@@ -222,8 +305,15 @@ final class LoopbackTunnelManager {
 	}
 
 	private func ourTunnelIsActive() async -> Bool {
+		if let cachedManager, isActive(cachedManager.connection.status) {
+			return true
+		}
 		guard let managers = try? await ourManagers() else { return false }
-		return managers.contains { isActive($0.connection.status) }
+		if let active = managers.first(where: { isActive($0.connection.status) }) {
+			cachedManager = active
+			return true
+		}
+		return false
 	}
 
 	private func isActive(_ status: NEVPNStatus) -> Bool {
@@ -299,7 +389,14 @@ final class LoopbackTunnelManager {
 	}
 
 	private func stopOurTunnel() async {
-		guard let managers = try? await ourManagers() else { return }
+		let managers: [NETunnelProviderManager]
+		if let cachedManager {
+			managers = [cachedManager]
+		} else if let loaded = try? await ourManagers() {
+			managers = loaded
+		} else {
+			return
+		}
 		for manager in managers where isActive(manager.connection.status) || manager.connection.status == .disconnecting {
 			manager.connection.stopVPNTunnel()
 			try? await wait(for: manager, until: [.disconnected, .invalid], timeout: 8)
@@ -391,20 +488,26 @@ final class LoopbackTunnelManager {
 			if await deviceIsReachable() {
 				return true
 			}
-			try? await Task.sleep(nanoseconds: 400_000_000)
+			try? await Task.sleep(nanoseconds: 30_000_000)
 		}
-		return await deviceIsReachable()
+		return false
 	}
 
+	/// A closed loopback port fails in milliseconds. 150ms only covers a blackholed route.
+	/// The secondary port is tried only after the primary misses, so a live tunnel is not
+	/// charged for the port that is not listening.
 	private func deviceIsReachable() async -> Bool {
 		let heartbeat = HeartbeatManager.shared
 		let host = heartbeat.ipAddress
 		let primary: UInt16 = heartbeat.isRsd ? heartbeat.port_rsd : heartbeat.port
 		let secondary: UInt16 = heartbeat.isRsd ? heartbeat.port : heartbeat.port_rsd
-		if await Self.probe(host: host, port: primary, timeout: 1.0) {
+		if await Self.probe(host: host, port: primary, timeout: 0.15) {
 			return true
 		}
-		return await Self.probe(host: host, port: secondary, timeout: 0.8)
+		if primary == secondary {
+			return false
+		}
+		return await Self.probe(host: host, port: secondary, timeout: 0.15)
 	}
 
 	private nonisolated static func probe(host: String, port: UInt16, timeout: Double) async -> Bool {

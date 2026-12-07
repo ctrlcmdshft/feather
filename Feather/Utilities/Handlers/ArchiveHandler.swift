@@ -44,20 +44,30 @@ final class ArchiveHandler: NSObject {
 		_payloadUrl = payloadUrl
 	}
 	
-	func archive() async throws -> URL {
-		return try await Task.detached(priority: .background) { [self] in
+	/// `storeOnly` skips deflate. idevice uploads the IPA over the local tunnel, where
+	/// CPU spent compressing already-packed assets costs more than the extra bytes.
+	func archive(storeOnly: Bool = false) async throws -> URL {
+		return try await Task.detached(priority: .userInitiated) { [self, storeOnly] in
 			guard let payloadUrl = await self._payloadUrl else {
 				throw SigningFileHandlerError.appNotFound
 			}
 			
 			let zipUrl = self._uniqueWorkDir.appendingPathComponent("Archive.zip")
 			let ipaUrl = self._uniqueWorkDir.appendingPathComponent("Archive.ipa")
+			let compression: ZipCompression
+			if storeOnly {
+				compression = .NoCompression
+			} else {
+				let cases = ZipCompression.allCases
+				let index = ArchiveHandler.getCompressionLevel()
+				compression = cases.indices.contains(index) ? cases[index] : .DefaultCompression
+			}
 			
 			try await Zip.zipFiles(
 				paths: [payloadUrl],
 				zipFilePath: zipUrl,
 				password: nil,
-				compression: ZipCompression.allCases[ArchiveHandler.getCompressionLevel()],
+				compression: compression,
 				progress: { progress in
 					Task { @MainActor in
 						self.viewModel.packageProgress = progress

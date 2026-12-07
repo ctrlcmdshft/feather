@@ -278,6 +278,13 @@ extension SigningView {
 		let generator = UIImpactFeedbackGenerator(style: .light)
 		generator.impactOccurred()
 		_isSigning = true
+
+		let warmTunnel = _temporaryOptions.post_installAppAfterSigned
+			&& UserDefaults.standard.integer(forKey: "Feather.installationMethod") == 1
+			&& LoopbackTunnelManager.managesAutomatically
+		if warmTunnel {
+			LoopbackTunnelManager.shared.prewarm()
+		}
 		
 		FR.signPackageFile(
 			app,
@@ -286,6 +293,9 @@ extension SigningView {
 			certificate: _selectedCert()
 		) { error in
 			if let error {
+				if warmTunnel {
+					LoopbackTunnelManager.shared.cancelPrewarm()
+				}
 				let ok = UIAlertAction(title: .localized("Dismiss"), style: .cancel) { _ in
 					dismiss()
 				}
@@ -304,9 +314,11 @@ extension SigningView {
 				}
 				
 				if _temporaryOptions.post_installAppAfterSigned {
-					DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+					DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
 						NotificationCenter.default.post(name: Notification.Name("Feather.installApp"), object: nil)
 					}
+				} else if warmTunnel {
+					LoopbackTunnelManager.shared.cancelPrewarm()
 				}
 				dismiss()
 			}

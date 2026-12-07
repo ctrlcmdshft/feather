@@ -19,6 +19,7 @@ struct InstallPreviewView: View {
 	@AppStorage("Feather.serverMethod") private var _serverMethod: Int = 0
 	@State private var _isWebviewPresenting = false
 	@State private var progressTask: Task<Void, Never>?
+	@State private var idevicePhaseStart = Date()
 	
 	var app: AppInfoPresentable
 	@StateObject var viewModel: InstallerStatusViewModel
@@ -57,6 +58,20 @@ struct InstallPreviewView: View {
 			SafariRepresentableView(url: installer.pageEndpoint).ignoresSafeArea()
 		}
 		.onReceive(viewModel.$status) { newStatus in
+			if _installationMethod == 1 {
+				switch newStatus {
+				case .sendingPayload:
+					idevicePhaseStart = Date()
+					IdeviceTiming.event("upload")
+				case .installing:
+					IdeviceTiming.phase("upload", since: idevicePhaseStart)
+					idevicePhaseStart = Date()
+				case .completed:
+					IdeviceTiming.phase("install", since: idevicePhaseStart)
+				default:
+					break
+				}
+			}
 			if _installationMethod == 0 {
 				if case .ready = newStatus {
 					if _serverMethod == 0 {
@@ -144,12 +159,23 @@ struct InstallPreviewView: View {
 			return
 		}
 				
+		let needsTunnel = _installationMethod == 1 && !isSharing
+		let packageStarted = Date()
+		// Overlap tunnel startup with the copy and zip. Signing may already have prewarmed it.
+		let tunnelTask: Task<LoopbackTunnelLease, Error>? = needsTunnel
+			? Task { @MainActor in
+				try await LoopbackTunnelManager.shared.prepare(hold: true)
+			}
+			: nil
+
 		Task.detached {
+			var lease: LoopbackTunnelLease?
 			do {
 				let handler = await ArchiveHandler(app: app, viewModel: viewModel)
 				try await handler.move()
 				
-				let packageUrl = try await handler.archive()
+				let packageUrl = try await handler.archive(storeOnly: needsTunnel)
+				IdeviceTiming.phase("package", since: packageStarted)
 				
 				if await !isSharing {
 					if await _installationMethod == 0 {
@@ -169,20 +195,21 @@ struct InstallPreviewView: View {
 							}
 						}
 					} else if await _installationMethod == 1 {
-						let lease = try await LoopbackTunnelManager.shared.prepare(hold: true)
-						defer { await LoopbackTunnelManager.shared.finish(lease) }
-
-						// Older iOS keeps a lockdown heartbeat. The provider is created only
-						// after the loopback route exists, so restart it once the tunnel is up.
-						if lease.usesOurTunnel, !HeartbeatManager.shared.isRsd {
-							await MainActor.run {
-								HeartbeatManager.shared.start(true)
-							}
-							try? await Task.sleep(nanoseconds: 800_000_000)
+						lease = try await tunnelTask?.value
+						if let lease, lease.usesOurTunnel {
+							await LoopbackTunnelManager.shared.restartLegacyHeartbeatIfNeeded()
 						}
 
+						let operationStarted = Date()
 						let handler = await InstallationProxy(viewModel: viewModel)
 						try await handler.install(at: packageUrl, suspend: app.identifier == Bundle.main.bundleIdentifier!)
+						IdeviceTiming.phase("upload+install", since: operationStarted)
+						await MainActor.run {
+							if let lease {
+								LoopbackTunnelManager.shared.finish(lease)
+							}
+						}
+						lease = nil
 					}
 				} else {
 					let package = try await handler.moveToArchive(packageUrl, shouldOpen: !_useShareSheet)
@@ -202,6 +229,15 @@ struct InstallPreviewView: View {
 				}
 			} catch {
 				await progressTask?.cancel()
+				let held = lease
+				let pending = held == nil ? tunnelTask : nil
+				Task { @MainActor in
+					if let held {
+						LoopbackTunnelManager.shared.finish(held)
+					} else if let pending, let late = try? await pending.value {
+						LoopbackTunnelManager.shared.finish(late)
+					}
+				}
 				
 				await MainActor.run {
 					let message = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
