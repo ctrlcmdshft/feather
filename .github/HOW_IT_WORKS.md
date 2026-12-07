@@ -21,11 +21,12 @@ Since itms-services initiates the install automatically, we don't need to do any
 
 #### Install (Pairing)
 - Establish a heartbeat with a TCP provider (the app will need this for later).
-  - For it to be successful, we need a pairing file from [PlumeImpactor](https://github.com/khcrysalis/Impactor?tab=readme-ov-file#pairing-file) and a [VPN](https://apps.apple.com/us/app/localdevvpn/id6755608044).
+  - For it to be successful, we need a pairing file from [PlumeImpactor](https://github.com/khcrysalis/Impactor?tab=readme-ov-file#pairing-file) and a loopback VPN that routes `10.7.0.1` back to the device.
+  - Feather+ embeds that tunnel (a packet-tunnel extension adapted from [StosVPN](https://github.com/SideStore/StosVPN)). With **Manage VPN automatically** on, the app installs the VPN profile on first use, starts it before an idevice install, waits until `10.7.0.1` accepts a connection, installs, then stops the tunnel so another VPN can reconnect. If a loopback VPN is already connected, it is left alone. LocalDevVPN still works if automatic management is turned off.
 - Once we have these and the connection was successfully established, we can move on to the installation part.
   - Before installing, we need to check for the connection to the socket that has been created, routed to `10.7.0.1`, if this succeeds we're ready.
 - When preparing for installation, we need to establish another connection but for `AFC` using the TCP provider.
 - Once the connection was established we need to created a staging directory to `/PublicStaging/` and upload our IPA there.
 - Then, using our connection to `AFC` we can command it to install that IPA directly. Similar to `ideviceinstaller`, but fully on your phone.
 
-Due to how it works right now we need both a VPN and a lockdownd pairing file, this means you will need a computer for its initial setup. Though, if you don't want to do these you can just use the server way of installing instead (but at a cost of less reliability). 
+You still need a lockdownd pairing file, which means a computer for the initial setup. The loopback VPN itself no longer has to be a separate app. If you don't want to do this, use the server way of installing instead (but at a cost of less reliability). 

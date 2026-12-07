@@ -121,6 +121,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>FeatherTunnelBundleIdentifier</key>
+	<string>$(FEATHER_TUNNEL_BUNDLE_IDENTIFIER)</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>localdevvpn</string>

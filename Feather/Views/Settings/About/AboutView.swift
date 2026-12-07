@@ -24,6 +24,7 @@ struct AboutView: View {
 		.init(name: "C", desc: "Developer", github: "claration"),
 		.init(name: "Asami", desc: "Developer", github: "Nyasami"),
 		.init(name: "Lakhan Lothiyi", desc: "AltStore Repositories", github: "llsc12"),
+		.init(name: "SideStore", desc: "StosVPN loopback tunnel", github: "SideStore"),
 	]
 	
 	let pngURL = URL(string: "https://sponsors.claration.dev/sponsors.png")!
@@ -35,7 +36,7 @@ struct AboutView: View {
 				VStack {
 					FRAppIconView(size: 72)
 					
-					Text(Bundle.main.exec)
+					Text(Bundle.main.name)
 						.font(.largeTitle)
 						.bold()
 						.foregroundStyle(Color.accentColor)

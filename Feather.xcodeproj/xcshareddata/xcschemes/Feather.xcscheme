@@ -21,6 +21,20 @@
                ReferencedContainer = "container:Feather.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "F7A100012E00000100FEA7E1"
+               BuildableName = "FeatherTunnel.appex"
+               BlueprintName = "FeatherTunnel"
+               ReferencedContainer = "container:Feather.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
